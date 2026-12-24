@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scraper Agent</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5fb;--card:#fff;--ink:#161a2b;--mute:#667;--line:#dde1ee;--a:#4f46e5;--b:#0e9f9a}
+@media(prefers-color-scheme:dark){:root{--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--mute:#a4aac8;--line:#2d355e}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+header b{flex:1}
+.orb{width:32px;height:32px;flex:none;border-radius:50%;background:linear-gradient(135deg,var(--a),var(--b))}
+main{flex:1;overflow-y:auto;padding:24px 16px}
+#log,form,#chips{max-width:780px;margin:0 auto}
+.row{display:flex;gap:10px;margin-bottom:18px}
+.row.user{justify-content:flex-end}
+.bubble{min-width:0;max-width:85%;padding:11px 15px;border-radius:18px 18px 18px 4px;background:var(--card);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.user .bubble{background:var(--a);border-color:var(--a);color:#fff;border-radius:18px 18px 4px 18px}
+.table{max-height:320px;overflow:auto;margin:10px 0;border:1px solid var(--line);border-radius:10px;white-space:normal}
+table{border-collapse:collapse;font-size:13px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;min-width:90px;max-width:260px;vertical-align:top}
+th{position:sticky;top:0;background:var(--card)}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 14px}
+button:hover{border-color:var(--a)}
+#chips{display:flex;flex-wrap:wrap;gap:8px}
+footer{padding:8px 16px 16px}
+form{display:flex;gap:8px;margin-top:10px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:999px}
+input{flex:1;min-width:0;border:0;outline:0;background:none;color:inherit;font:inherit;padding:0 12px}
+form:focus-within{border-color:var(--a)}
+#send{background:var(--a);color:#fff;border:0}
+button:disabled{opacity:.5}
+.typing::after{content:"Working…";color:var(--mute);animation:p 1.2s infinite alternate}
+@keyframes p{to{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.typing::after{animation:none}}
+</style></head><body>
+<header><div class="orb"></div><b>Scraper Agent</b><button id="new">New chat</button></header>
+<main><div id="log"></div></main>
+<footer><div id="chips"></div>
+<form id="f"><input id="q" placeholder="Paste a link and say what you want" autocomplete="off" aria-label="Message"><button id="send">Send</button></form></footer>
+<script>
+const $=id=>document.getElementById(id);
+let history_=[],data=[],busy=false;
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+function add(role,text){
+  const row=el("div","row "+role),b=el("div","bubble",text);
+  if(role!="user")row.append(el("div","orb"));
+  row.append(b);$("log").append(row);row.scrollIntoView();return b;
+}
+function download(rows){
+  const keys=Object.keys(rows[0]);
+  const cell=v=>{let s=String(v??"");if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const csv=[keys,...rows.map(r=>keys.map(k=>r[k]))].map(r=>r.map(cell).join(",")).join("\r\n");
+  const a=el("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv"}));a.download="results.csv";a.click();
+}
+function table(bubble,rows){
+  const box=el("div","table"),t=el("table"),keys=Object.keys(rows[0]);
+  const head=t.insertRow();keys.forEach(k=>head.append(el("th",null,k)));
+  rows.slice(0,100).forEach(r=>{const tr=t.insertRow();keys.forEach(k=>tr.insertCell().textContent=r[k]??"")});
+  const btn=el("button",null,"Download CSV");btn.onclick=()=>download(rows);
+  box.append(t);bubble.append(box,btn);
+}
+async function send(text){
+  if(busy||!text.trim())return;
+  busy=true;$("send").disabled=true;$("chips").hidden=true;$("q").value="";
+  add("user",text);history_.push({role:"user",content:text});
+  const b=add("assistant","");b.classList.add("typing");
+  const mine=history_;
+  try{
+    const r=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({history:history_,data})});
+    const out=await r.json();
+    b.textContent=out.message;
+    if(mine===history_){history_.push({role:"assistant",content:out.message});if(out.rows.length){data=out.rows;table(b,data)}}
+  }catch(e){b.textContent="Can't reach the agent. Check that web.py is still running."}
+  b.classList.remove("typing");busy=false;$("send").disabled=false;b.scrollIntoView();
+}
+function start(){
+  history_=[];data=[];$("log").textContent="";$("chips").hidden=false;
+  add("assistant","Hi! Send me a website link and tell me what to collect. I'll show it as a table.");
+}
+["Get products from https://audionic.co/collections/wireless-earbuds","Get details from https://bitlogicx.com/products","Get quotes from https://quotes.toscrape.com"].forEach(t=>{
+  const c=el("button",null,t.replace("https://",""));c.onclick=()=>send(t);$("chips").append(c)});
+$("f").onsubmit=e=>{e.preventDefault();send($("q").value)};
+$("new").onclick=start;
+start();
+</script></body></html>
